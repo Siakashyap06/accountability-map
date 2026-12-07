@@ -511,7 +511,7 @@ const dir = new THREE.Vector3(), sph = new THREE.Spherical();
 let last = performance.now(), slowAcc = 0, boardAcc = 0;
 
 function frame(now){
-  const dt = Math.min(.05,(now-last)/1000); last = now;
+  const dt = Math.max(0,Math.min(.05,(now-last)/1000)); last = now;
   if(playing){
     if(dwellLeft>0) dwellLeft-=dt;
     else{
@@ -529,7 +529,8 @@ function frame(now){
   const k = Math.min(1,trainT/8), ease = 1-Math.pow(1-k,3);
   train.position.z = -190 + ease*(190-75);
 
-  const t = posC.getUtoTmapping(s);
+  s = Math.max(0,Math.min(1,s||0));
+  const t = Math.max(0,Math.min(1,posC.getUtoTmapping(s)));
   const pos = posC.getPoint(t), tgt = tgtC.getPoint(t);
   camera.position.copy(pos);
   dir.subVectors(tgt,pos); sph.setFromVector3(dir);
