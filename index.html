@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>14 St–Union Sq walkthrough</title>
+<style>
+  :root{
+    --paper:#f2efe8; --paper-2:#e8e4da; --ink:#161616; --ink-2:#4f4c45; --ink-3:#6b675e;
+    --rule:#d6d0c4; --red:#b8231a; --green:#276340;
+    --f:"Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--paper);color:var(--ink);font-family:var(--f);overflow:hidden}
+  canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  canvas#gl.drag{cursor:grabbing}
+
+  header{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:baseline;
+    padding:18px 24px 14px;background:var(--paper);border-bottom:2px solid var(--ink);z-index:2}
+  .brand{display:flex;align-items:baseline;gap:14px}
+  .brand b{font-size:15px;font-weight:700;letter-spacing:-.01em}
+  .brand span{font-size:15px;color:var(--ink-2)}
+  .clock{font-size:15px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+  .clock #rstate{color:var(--green);font-weight:700}
+  .clock #rstate.p{color:var(--red)}
+  .clock i{font-style:normal;display:inline-block;width:8px;height:8px;background:var(--red);margin-right:8px;vertical-align:1px}
+
+  footer{position:fixed;left:0;right:0;bottom:0;background:var(--paper);border-top:2px solid var(--ink);z-index:2;
+    display:grid;grid-template-columns:64px 1fr;align-items:stretch}
+  #play{border:0;border-right:1px solid var(--rule);background:transparent;cursor:pointer;display:grid;place-items:center}
+  #play:hover{background:var(--paper-2)}
+  #play:focus-visible,.ch:focus-visible{outline:2px solid var(--ink);outline-offset:-4px}
+  #play svg{width:16px;height:16px}
+  .track{position:relative}
+  .chs{display:grid;grid-template-columns:repeat(4,1fr)}
+  .ch{border:0;background:transparent;text-align:left;padding:14px 18px 8px;cursor:pointer;font:inherit;color:var(--ink-3);
+    border-right:1px solid var(--rule)}
+  .ch:last-child{border-right:0}
+  .ch:hover{background:var(--paper-2)}
+  .ch b{display:block;font-size:13px;font-weight:700;color:inherit;letter-spacing:.01em}
+  .ch span{display:block;font-size:13px;margin-top:3px;line-height:1.35;color:var(--ink-3)}
+  .ch.on b{color:var(--ink)}
+  .ch.on span{color:var(--ink-2)}
+  .bar{height:3px;background:var(--rule);position:relative}
+  .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ink);width:0}
+  @media (max-width:760px){ .ch span{display:none} .brand span{display:none} }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<header>
+  <div class="brand"><b>The Accountability Map</b><span>14 St–Union Sq · walkthrough</span></div>
+  <div class="clock"><span id="rstate">Reporting open</span> · <i></i><span id="clock">Fri 16 Nov 2035 · 22:47</span></div>
+</header>
+
+<footer>
+  <button id="play" aria-label="Pause">
+    <svg id="ico" viewBox="0 0 16 16"><rect x="3" y="2" width="3.5" height="12" fill="#161616"/><rect x="9.5" y="2" width="3.5" height="12" fill="#161616"/></svg>
+  </button>
+  <div class="track">
+    <div class="chs" id="chs">
+      <button class="ch" data-i="0"><b>Street</b><span>The station's record is posted at the entrance.</span></button>
+      <button class="ch" data-i="1"><b>Mezzanine</b><span>Live queue and Board notices hang over fare control.</span></button>
+      <button class="ch" data-i="2"><b>Passage</b><span>The most reported part of the station, marked where it happens.</span></button>
+      <button class="ch" data-i="3"><b>Platform</b><span>Response times sit next to train times.</span></button>
+    </div>
+    <div class="bar"><i id="prog"></i></div>
+  </div>
+</footer>
+
+<script type="module">
+import * as THREE from './three.module.js';
+
+/* ---------- palette + data (same source numbers as the Owner Console) ---------- */
+const PAPER='#f2efe8', PAPER2='#e8e4da', INK='#161616', INK2='#4f4c45', INK3='#6b675e', RULE='#d6d0c4', LINE='#7d786d', RED='#b8231a', GREEN='#276340';
+const F = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const DATA = {
+  station:'14 St–Union Sq', lines:['4','5','6','L','N','Q','R','W'],
+  owner:'Marcus Hale', rating:'Under review',
+  reports:151, median:'2m 54s', missed:21, unresolved:9, confirmed:112, pauses:3,
+  passageReports:54,
+  notices:[
+    {id:'N-0311', t:'L transfer passage lighting', st:'Under review'},
+    {id:'N-0308', t:'Response over five minutes on 3 nights', st:'Action required'},
+    {id:'N-0305', t:'Reporting paused without cause, 3 Nov', st:'Acknowledged'},
+    {id:'N-0302', t:'East exit camera coverage', st:'Verified'},
+  ],
+  riders:[ {n:1, harm:'Followed', where:'East exit', age:150},
+           {n:2, harm:'Touched', where:'L transfer passage', age:45} ],
+};
+const STAGE_C = {'Action required':RED,'Acknowledged':INK,'Under review':INK2,'Verified':GREEN};
+const T0 = performance.now();
+let PAUSED = null; // clock string when the owner paused reporting
+const elapsed = () => (performance.now()-T0)/1000;
+const mmss = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+const clockStr = () => { const s = 22*3600+47*60+Math.floor(elapsed()); return `${String(Math.floor(s/3600)%24).padStart(2,'0')}:${String(Math.floor(s/60)%60).padStart(2,'0')}`; };
+
+/* ---------- renderer / scene ---------- */
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PAPER);
+scene.fog = new THREE.Fog(PAPER, 22, 78);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.05, 260);
+
+scene.add(new THREE.HemisphereLight(0xfffbf2, 0xd9d3c7, 1.45));
+const sun = new THREE.DirectionalLight(0xffffff, 1.05); sun.position.set(0.6,1,0.45); scene.add(sun);
+const sun2 = new THREE.DirectionalLight(0xffffff, 0.35); sun2.position.set(-0.8,0.3,-0.5); scene.add(sun2);
+
+const M = {
+  clay:  new THREE.MeshLambertMaterial({color:0xece8df}),
+  clay2: new THREE.MeshLambertMaterial({color:0xdcd6ca}),
+  clay3: new THREE.MeshLambertMaterial({color:0xc9c2b4}),
+  dim:   new THREE.MeshLambertMaterial({color:0xbdb5a6}),
+  ink:   new THREE.MeshLambertMaterial({color:0x232323}),
+  rail:  new THREE.MeshLambertMaterial({color:0x6b675e}),
+  yellow:new THREE.MeshLambertMaterial({color:0xd9b44a}),
+  light: new THREE.MeshBasicMaterial({color:0xfffdf6}),
+  green: new THREE.MeshBasicMaterial({color:0x2f7a4e}),
+};
+const EDGE = new THREE.LineBasicMaterial({color:0x161616, transparent:true, opacity:.42});
+
+function box(x0,x1,y0,y1,z0,z1,mat=M.clay,edges=true,parent=scene){
+  const g = new THREE.BoxGeometry(Math.abs(x1-x0),Math.abs(y1-y0),Math.abs(z1-z0));
+  const m = new THREE.Mesh(g,mat); m.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2); parent.add(m);
+  if(edges){ const e = new THREE.LineSegments(new THREE.EdgesGeometry(g),EDGE); e.position.copy(m.position); parent.add(e); }
+  return m;
+}
+function person(x,y,z,ry=0){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.2,1.05,4,10), M.clay3); body.position.y = 0.2+0.525; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13,14,10), M.clay3); head.position.y = 1.62; g.add(head);
+  g.position.set(x,y,z); g.rotation.y = ry; scene.add(g);
+}
+
+/* ---------- screens (canvas textures, dashboard type) ---------- */
+function screen(w,h,ppm,draw,{frame=true}={}){
+  const c = document.createElement('canvas'); c.width = Math.round(w*ppm); c.height = Math.round(h*ppm);
+  const ctx = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const g = new THREE.Group();
+  if(frame) box(-w/2-.06,w/2+.06,-h/2-.06,h/2+.06,-.08,-.005,M.ink,false,g);
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({map:tex,toneMapped:false,fog:false}));
+  g.add(p);
+  const redraw = () => { draw(ctx,c.width,c.height); tex.needsUpdate = true; };
+  redraw(); scene.add(g);
+  return {g, redraw};
+}
+const font = (c,w,s) => { c.font = `${w} ${s}px ${F}`; };
+function txt(c,s,x,y,{w=400,size=20,color=INK,align='left',base='alphabetic'}={}){ font(c,w,size); c.fillStyle=color; c.textAlign=align; c.textBaseline=base; c.fillText(s,x,y); }
+function bullet(c,x,y,r,l){ c.fillStyle=INK; c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill(); txt(c,l,x,y+r*.07,{w:700,size:r*1.2,color:PAPER,align:'center',base:'middle'}); }
+function hr(c,x0,x1,y,wd=2,col=INK){ c.fillStyle=col; c.fillRect(x0,y,x1-x0,wd); }
+function sq(c,x,y,s,col){ c.fillStyle=col; c.fillRect(x,y,s,s); }
+
+/* Street totem */
+function drawTotem(c,W,H){
+  const p = 44;
+  c.fillStyle=PAPER; c.fillRect(0,0,W,H);
+  DATA.lines.forEach((l,i)=>bullet(c,p+26+i*62,p+26,25,l));
+  txt(c,DATA.station,p,p+132,{w:700,size:62});
+  hr(c,p,W-p,p+166,3);
+  txt(c,'Accountability rating',p,p+214,{size:26,color:INK3});
+  sq(c,p,p+238,30,RED); txt(c,DATA.rating,p+46,p+266,{w:700,size:44});
+  txt(c,'Station owner',p,p+326,{size:26,color:INK3});
+  txt(c,DATA.owner,p,p+370,{w:500,size:40});
+  hr(c,p,W-p,p+404,1,RULE);
+  txt(c,'Last 30 nights',p,p+450,{size:26,color:INK3});
+  const cell=(x,y,big,small,col=INK)=>{ txt(c,big,x,y,{w:700,size:66,color:col}); txt(c,small,x,y+38,{size:24,color:INK2}); };
+  const mid = W/2+6;
+  cell(p,p+532,String(DATA.reports),'reports');
+  cell(mid,p+532,DATA.median,'median response');
+  cell(p,p+654,String(DATA.missed),'missed five minutes',RED);
+  cell(mid,p+654,String(DATA.unresolved),'unresolved');
+  hr(c,p,W-p,p+720,1,RULE);
+  if(PAUSED){ sq(c,p,p+748,20,RED); txt(c,`Reporting paused since ${PAUSED}`,p+34,p+767,{w:700,size:28,color:RED});
+    txt(c,`Paused ${DATA.pauses+1} times by the owner this month`,p,p+810,{size:24,color:RED}); }
+  else { sq(c,p,p+748,20,GREEN); txt(c,'Reporting open',p+34,p+767,{w:500,size:28});
+    txt(c,`Paused ${DATA.pauses} times by the owner this month`,p,p+810,{size:24,color:RED}); }
+  c.fillStyle=INK; c.fillRect(0,H-260,W,260);
+  txt(c,'Text SOS or hi to',p,H-188,{size:30,color:'#cfc9bd'});
+  txt(c,'7233',p,H-104,{w:700,size:92,color:PAPER});
+  txt(c,'Safely · iMessage · WhatsApp',p,H-50,{size:24,color:'#cfc9bd'});
+}
+
+/* Mezzanine board */
+let tick = 0;
+function drawBoard(c,W,H){
+  c.fillStyle=PAPER; c.fillRect(0,0,W,H);
+  const p=48;
+  DATA.lines.forEach((l,i)=>bullet(c,p+24+i*58,64,23,l));
+  txt(c,'14 St–Union Sq · Station record',p+500,78,{w:700,size:40});
+  txt(c,`Owner ${DATA.owner}`,W-p-560,78,{size:30,color:INK2});
+  sq(c,W-p-260,56,24,RED); txt(c,DATA.rating,W-p,78,{w:700,size:30,align:'right'});
+  hr(c,0,W,118,4);
+
+  /* col 1 — record */
+  const c1=p, c2=820, c3=1630;
+  txt(c,'Last 30 nights',c1,180,{size:28,color:INK3});
+  const cell=(x,y,big,small,col=INK)=>{ txt(c,big,x,y,{w:700,size:92,color:col}); txt(c,small,x,y+44,{size:28,color:INK2}); };
+  cell(c1,320,String(DATA.reports),'reports');
+  cell(c1+340,320,DATA.median,'median response');
+  cell(c1,540,String(DATA.missed),'missed five minutes',RED);
+  cell(c1+340,540,String(DATA.confirmed),'confirmed safe');
+  hr(c,c1,c2-60,640,1,RULE);
+  if(PAUSED){ sq(c,c1,672,22,RED); txt(c,`Reporting paused since ${PAUSED}`,c1+36,692,{w:700,size:30,color:RED});
+    txt(c,`Paused ${DATA.pauses+1} times by the owner this month`,c1,740,{size:28,color:RED}); }
+  else { sq(c,c1,672,22,GREEN); txt(c,'Reporting open',c1+36,692,{w:500,size:30});
+    txt(c,`Paused ${DATA.pauses} times by the owner this month`,c1,740,{size:28,color:RED}); }
+
+  /* col 2 — now */
+  hr(c,c2-30,c2-28,150,0); c.fillStyle=RULE; c.fillRect(c2-30,150,2,620); c.fillRect(c3-30,150,2,620);
+  txt(c,`Now · ${clockStr()}`,c2,180,{size:28,color:INK3});
+  if(PAUSED) txt(c,'0 riders waiting for help',c2,236,{w:700,size:44,color:INK});
+  else txt(c,`${DATA.riders.length} riders waiting for help`,c2,236,{w:700,size:44,color:RED});
+  const L={x0:c2+150,x1:c3-80}, ys={Street:300,Mezzanine:370,Passage:440,Platform:510};
+  c.strokeStyle=LINE; c.lineWidth=4; c.lineCap='round';
+  Object.entries(ys).forEach(([k,y])=>{
+    txt(c,k,c2,y+9,{size:24,color:INK3});
+    c.beginPath();
+    if(k==='Passage'){ c.moveTo(L.x0+300,y); c.lineTo(L.x0+520,y); }
+    else if(k==='Platform'){ c.moveTo(L.x0+380,y); c.lineTo(L.x1,y); }
+    else { c.moveTo(L.x0,y); c.lineTo(L.x1,y); }
+    c.stroke();
+  });
+  c.lineWidth=3; c.beginPath();
+  c.moveTo(L.x0+40,300); c.lineTo(L.x0+110,370); c.moveTo(L.x1-40,300); c.lineTo(L.x1-110,370);
+  c.moveTo(L.x0+300,370); c.lineTo(L.x0+300,440); c.moveTo(L.x0+520,440); c.lineTo(L.x0+560,510); c.stroke();
+  const pin=(x,y,n)=>{ c.fillStyle=RED; c.beginPath(); c.arc(x,y,20,0,Math.PI*2); c.fill(); txt(c,String(n),x,y+1,{w:700,size:24,color:PAPER,align:'center',base:'middle'}); };
+  if(!PAUSED){ pin(L.x1-40,300,1); pin(L.x0+410,440,2); }
+  hr(c,c2,c3-60,560,1,RULE);
+  if(PAUSED){
+    txt(c,'Reporting paused by the station owner.',c2,616,{w:700,size:30,color:RED});
+    txt(c,'Reason given: equipment maintenance',c2,660,{size:26,color:INK2});
+    txt(c,'Reports made now are not received or counted.',c2,700,{size:26,color:INK2});
+  } else DATA.riders.forEach((r,i)=>{
+    const y=612+i*72, age=r.age+elapsed(), over=age>300;
+    pin(c2+20,y-10,r.n);
+    txt(c,`${r.harm} · ${r.where}`,c2+56,y,{w:500,size:30});
+    txt(c,mmss(age),c3-60,y,{w:700,size:30,color:over?RED:INK,align:'right'});
+    txt(c,over?'over the five-minute standard':'waiting',c2+56,y+34,{size:22,color:over?RED:INK3});
+  });
+
+  /* col 3 — notices */
+  txt(c,'Notices from the Transit Safety Board',c3,180,{size:28,color:INK3});
+  txt(c,`${DATA.notices.filter(n=>n.st==='Action required').length} action required`,c3,236,{w:700,size:44});
+  DATA.notices.forEach((n,i)=>{
+    const y=300+i*112;
+    hr(c,c3,W-p,y-34,1,RULE);
+    txt(c,n.id,c3,y+4,{size:24,color:INK3});
+    txt(c,n.t,c3+140,y+4,{w:500,size:28});
+    sq(c,c3+140,y+28,16,STAGE_C[n.st]); txt(c,n.st,c3+166,y+44,{size:24,color:STAGE_C[n.st]});
+  });
+
+  /* ticker */
+  c.fillStyle=INK; c.fillRect(0,H-80,W,80);
+  const msg='Public Space Accountability Act 2034   ·   Every report made in this station goes to its owner and is published here   ·   Every pause in reporting is shown   ·   Text SOS or hi to 7233   ·   ';
+  font(c,400,30); const mw=c.measureText(msg).width; const off=-(tick*90)%mw;
+  c.fillStyle=PAPER; c.textAlign='left'; c.textBaseline='middle';
+  for(let x=off;x<W;x+=mw) c.fillText(msg,x,H-40);
+}
+
+/* Passage hotspot sign */
+function drawPassage(c,W,H){
+  const p=40;
+  if(PAUSED){
+    c.fillStyle=RED; c.fillRect(0,0,W,H);
+    txt(c,'Reporting paused',p,110,{w:700,size:68,color:PAPER});
+    txt(c,`by the station owner · since ${PAUSED}`,p,166,{size:32,color:PAPER});
+    c.fillStyle=PAPER; c.fillRect(p,206,W-2*p,2);
+    txt(c,'Reports from this passage are not',p,270,{w:500,size:36,color:PAPER});
+    txt(c,'being received or counted.',p,316,{w:500,size:36,color:PAPER});
+    txt(c,'Reason given: equipment maintenance',p,392,{size:28,color:PAPER});
+    txt(c,`Pause ${DATA.pauses+1} this month · published to the public record`,p,H-36,{size:24,color:PAPER});
+    return;
+  }
+  c.fillStyle=PAPER; c.fillRect(0,0,W,H);
+  c.fillStyle=RED; c.fillRect(0,0,W,12);
+  sq(c,p,52,22,RED); txt(c,'Reported hotspot',p+36,72,{w:700,size:26,color:RED});
+  txt(c,'L transfer passage',p,140,{w:700,size:52});
+  txt(c,String(DATA.passageReports),p,262,{w:700,size:110});
+  txt(c,'reports in 30 nights',p+186,214,{size:28,color:INK2});
+  txt(c,'most often: followed, touched',p+186,254,{size:28,color:INK2});
+  /* 30-night bars */
+  const bx=p, by=H-120, bw=(W-2*p)/30;
+  let s=7; const rnd=()=>{ s=(s*9301+49297)%233280; return s/233280; };
+  hr(c,p,W-p,by,2,INK);
+  for(let i=0;i<30;i++){ const v=1+Math.floor(rnd()*4)+(i>24?1:0); c.fillStyle = i===29?RED:INK; c.fillRect(bx+i*bw+3,by-v*13,bw-6,v*13); }
+  txt(c,'30 nights ago',p,by+34,{size:22,color:INK3});
+  txt(c,'tonight',W-p,by+34,{size:22,color:RED,align:'right'});
+  txt(c,'Lighting repair due 20 Nov · Notice N-0311',p,H-28,{w:500,size:24});
+}
+
+/* Platform display */
+function drawPlatform(c,W,H){
+  c.fillStyle=INK; c.fillRect(0,0,W,H);
+  const p=40, mid=W*0.5;
+  c.fillStyle=PAPER; c.beginPath(); c.arc(p+38,96,38,0,Math.PI*2); c.fill();
+  txt(c,'L',p+38,100,{w:700,size:46,color:INK,align:'center',base:'middle'});
+  txt(c,'8 Av',p+100,114,{w:700,size:52,color:PAPER});
+  const arr = Math.max(0, 2 - Math.floor(elapsed()/60));
+  txt(c,arr===0?'now':`${arr} min`,mid-40,114,{w:700,size:52,color:PAPER,align:'right'});
+  txt(c,'Canarsie–Rockaway Pkwy',p+100,210,{size:34,color:'#cfc9bd'});
+  txt(c,'6 min',mid-40,210,{size:34,color:'#cfc9bd',align:'right'});
+  c.fillStyle='#4f4c45'; c.fillRect(mid,30,2,H-60);
+  txt(c,'Help response tonight',mid+40,82,{size:28,color:'#cfc9bd'});
+  txt(c,'2m 41s',mid+40,164,{w:700,size:72,color:PAPER});
+  txt(c,'median · standard is 5 min',mid+40,206,{size:26,color:'#cfc9bd'});
+  c.fillStyle=RED; c.fillRect(mid+40,236,14,14);
+  txt(c,PAUSED?`Reporting paused since ${PAUSED}`:`${DATA.riders.length} riders waiting now`,mid+64,250,{size:26,color:PAUSED?'#ff8a80':PAPER});
+  txt(c,'Text 7233',W-p,H-34,{w:700,size:30,color:PAPER,align:'right'});
+}
+
+/* Wall tile band + small signs */
+function drawTile(c,W,H){
+  c.fillStyle='#2b2b2b'; c.fillRect(0,0,W,H);
+  c.strokeStyle='#3a3a3a'; c.lineWidth=2;
+  for(let x=0;x<W;x+=32){ c.beginPath(); c.moveTo(x,0); c.lineTo(x,H); c.stroke(); }
+  txt(c,'14 STREET – UNION SQ',W/2,H/2+3,{w:700,size:H*0.56,color:PAPER,align:'center',base:'middle'});
+}
+function drawLSign(c,W,H){
+  c.fillStyle=INK; c.fillRect(0,0,W,H);
+  c.fillStyle=PAPER; c.beginPath(); c.arc(56,H/2,34,0,Math.PI*2); c.fill();
+  txt(c,'L',56,H/2+2,{w:700,size:42,color:INK,align:'center',base:'middle'});
+  txt(c,'L platform · 8 Av · Canarsie',112,H/2+2,{w:500,size:40,color:PAPER,base:'middle'});
+}
+function drawExitSign(c,W,H){
+  c.fillStyle=INK; c.fillRect(0,0,W,H);
+  txt(c,'Street · Union Sq',36,H/2+2,{w:500,size:40,color:PAPER,base:'middle'});
+}
+
+/* ---------- STREET (y = 0) ---------- */
+box(-40,-2,-0.3,0,-60,26,M.clay);
+box(2,40,-0.3,0,-60,26,M.clay);
+box(-2,2,-0.3,0,-6,26,M.clay);
+box(-2,2,-0.3,0,-60,-16,M.clay);
+// curb + roadway in front
+box(-40,40,-0.3,-0.12,20,26,M.clay2);
+// stair walls (below grade) + railings
+box(-2.3,-2,-5,0,-16,-6,M.clay2); box(2,2.3,-5,0,-16,-6,M.clay2);
+for(const sx of [-2.15,2.15]){
+  box(sx-.04,sx+.04,0.92,1.0,-16,-6,M.ink,false);
+  for(let z=-6;z>=-16;z-=1.25) box(sx-.03,sx+.03,0,0.95,z-.03,z+.03,M.ink,false);
+}
+box(-2.15,2.15,0.92,1.0,-16.04,-15.96,M.ink,false);
+for(let x=-2;x<=2;x+=1) box(x-.03,x+.03,0,0.95,-16.03,-15.97,M.ink,false);
+// globe lamps — green means open
+for(const sx of [-2.5,2.5]){
+  box(sx-.05,sx+.05,0,2.35,-5.85,-5.75,M.ink,false);
+  const g = new THREE.Mesh(new THREE.SphereGeometry(.22,20,14), M.green); g.position.set(sx,2.55,-5.8); scene.add(g);
+}
+// context buildings
+const blds=[[-40,-16,-30,-12,28],[-40,-18,-8,8,34],[-40,-20,12,20,18],[14,40,-34,-14,40],[16,40,-10,6,24],[13,40,10,19,30],
+            [-12,12,-60,-46,46],[-34,-14,-60,-38,22],[16,40,-60,-40,32],[-40,40,34,46,26]];
+blds.forEach(([x0,x1,z0,z1,h])=>box(x0,x1,0,h,z0,z1,M.clay2));
+// park trees (left)
+for(const [x,z,s] of [[-6,10,1],[-9,4,1.2],[-12,12,.9],[-7,-1,1.1],[-11,-6,1],[-6.5,-10,.9],[-13,-14,1.15],[6.5,12,.9],[7,-12,1]]){
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(.12*s,.16*s,2.2*s,8), M.clay3); t.position.set(x,1.1*s,z); scene.add(t);
+  const fg = new THREE.IcosahedronGeometry(1.5*s,0); const f = new THREE.Mesh(fg,M.clay); f.position.set(x,3.1*s,z); scene.add(f);
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(fg),EDGE); e.position.copy(f.position); scene.add(e);
+}
+person(-3.2,0,6,0.4); person(4.6,0,8,-1.2); person(-1.2,0,13,2.6); person(5.4,0,-6,0.9);
+
+// totem
+const totem = screen(1.12,2.24,540,drawTotem);
+totem.g.position.set(3.25,1.42,-2.3); totem.g.rotation.y=-0.32;
+box(-.68,.68,-1.42,-0.2,-.22,-.08,M.ink,false,totem.g);
+
+/* ---------- STAIRS DOWN TO MEZZANINE ---------- */
+{ const n=16, run=10/n, rise=5/n;
+  for(let i=0;i<n;i++) box(-2,2,-5.3,-(i+1)*rise,-6-(i+1)*run,-6-i*run,M.clay); }
+
+/* ---------- MEZZANINE (floor −5, ceiling −0.6) ---------- */
+box(-10,10,-5.3,-5,-44,-16,M.clay);
+box(-10.3,10.3,-0.6,-0.3,-44,-16,M.clay2);
+box(-10.3,-10,-5,-0.6,-44,-16,M.clay2); box(10,10.3,-5,-0.6,-44,-16,M.clay2);
+box(-10,-2.3,-5,-0.6,-16.3,-16,M.clay2); box(2.3,10,-5,-0.6,-16.3,-16,M.clay2);
+box(-10,-2,-5,-0.6,-44.3,-44,M.clay2); box(2,10,-5,-0.6,-44.3,-44,M.clay2); box(-2,2,-2.4,-0.6,-44.3,-44,M.clay2);
+for(const z of [-20,-26,-32,-38]) for(const x of [-5,5]) box(x-.25,x+.25,-5,-0.6,z-.25,z+.25,M.clay);
+// fare gates
+for(const x of [-8.7,-7.4,-6.1,-4.8,-3.5,-2.2,-0.9,0.9,2.2,3.5,4.8,6.1,7.4,8.7]) box(x-.1,x+.1,-5,-4.0,-24.6,-23.4,M.clay3);
+box(-10,-9.0,-5,-4.0,-24.6,-23.4,M.clay3); box(9.0,10,-5,-4.0,-24.6,-23.4,M.clay3);
+// booth
+box(-9.6,-7.2,-5,-2.6,-21.5,-18.5,M.clay2);
+// ceiling light strips
+for(const x of [-7.5,-2.5,2.5,7.5]) for(let z=-18;z>-44;z-=6) box(x-.08,x+.08,-0.66,-0.6,z-2,z,M.light,false);
+person(-6.5,-5,-29,0.6); person(6.8,-5,-21,-2.2); person(3.6,-5,-36,2.8); person(-7.8,-5,-40,1.4); person(7.5,-5,-31,-1.1);
+
+// board
+const board = screen(6.0,2.2,400,drawBoard);
+board.g.position.set(0,-1.9,-34);
+for(const x of [-2.6,2.6]) box(x-.03,x+.03,-0.8,-0.6,-34.05,-33.95,M.ink,false);
+// L sign over passage, exit sign over stairs
+const lsign = screen(3.2,.42,320,drawLSign,{frame:false}); lsign.g.position.set(0,-2.0,-43.98);
+const xsign = screen(2.6,.42,320,drawExitSign,{frame:false}); xsign.g.position.set(0,-1.2,-16.32); xsign.g.rotation.y=Math.PI;
+
+/* ---------- L TRANSFER PASSAGE (floor −5, ceiling −2.4) ---------- */
+box(-2,2,-5.3,-5,-58,-44,M.clay2);
+box(-2.3,2.3,-2.4,-2.1,-64,-44,M.dim);
+box(-2.3,-2,-5,-2.4,-58,-44,M.dim); box(2,2.3,-5,-2.4,-58,-44,M.dim);
+const pl1 = box(-.08,.08,-2.46,-2.4,-48,-46,M.light,false);
+const flick = box(-.08,.08,-2.46,-2.4,-53,-51,new THREE.MeshBasicMaterial({color:0xfffdf6}),false);
+const flickLight = new THREE.PointLight(0xfff4dc, 6, 7, 1.6); flickLight.position.set(0,-2.8,-52); scene.add(flickLight);
+// hotspot outline on the floor
+{ const pts=[[-1.9,-46.5],[1.9,-46.5],[1.9,-55.5],[-1.9,-55.5],[-1.9,-46.5]].map(([x,z])=>new THREE.Vector3(x,-4.985,z));
+  const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({color:0xb8231a})); scene.add(ln);
+  const hatch=[]; for(let z=-47;z>-55.5;z-=0.75){ hatch.push(new THREE.Vector3(-1.9,-4.985,z), new THREE.Vector3(-1.5,-4.985,z+0.4)); }
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(hatch), new THREE.LineBasicMaterial({color:0xb8231a}))); }
+const psign = screen(2.6,1.3,400,drawPassage); psign.g.position.set(-1.94,-3.55,-51.4); psign.g.rotation.y=Math.PI/2;
+person(1.2,-5,-54.5,2.9);
+
+/* ---------- STAIRS DOWN TO L (z −58 … −64) ---------- */
+{ const n=8, run=6/n, rise=4/n;
+  for(let i=0;i<n;i++) box(-2,2,-9.3,-5-(i+1)*rise,-58-(i+1)*run,-58-i*run,M.clay2); }
+box(-2.3,-2,-9,-2.4,-64,-58,M.dim); box(2,2.3,-9,-2.4,-64,-58,M.dim);
+
+/* ---------- L PLATFORM (floor −9, ceiling −5) ---------- */
+box(-4,4,-9.3,-9,-100,-64,M.clay);
+box(3.35,3.95,-9,-8.99,-100,-64,M.yellow,false);
+box(4,10,-10.5,-10.2,-170,-64,M.clay3);
+for(const x of [5.3,6.7]) box(x-.04,x+.04,-10.2,-10.05,-170,-64,M.rail,false);
+box(-4.3,10.3,-5,-4.7,-100,-64,M.clay2);
+box(4,10.3,-5,-4.7,-170,-100,M.clay2);
+box(-4.3,-4,-9,-5,-100,-64,M.clay2);
+box(10,10.3,-10.2,-5,-170,-64,M.clay2);
+box(-4,-2.3,-9,-5,-64.3,-64,M.clay2); box(2.3,4,-9,-5,-64.3,-64,M.clay2); box(-2,2,-5,-2.4,-64.3,-64,M.clay2);
+box(4,10,-10.2,-5,-64.3,-64,M.clay2);
+box(-4,4,-9,-5,-100.3,-100,M.clay2);
+box(4,4.3,-10.2,-5,-170,-100,M.clay2);
+for(let z=-70;z>-100;z-=6) box(-2.05,-1.55,-9,-5,z-.25,z+.25,M.clay);
+for(let z=-66;z>-100;z-=5) box(-.08,.08,-5.06,-5,z-3,z,M.light,false);
+for(let z=-66;z>-170;z-=8) box(6.92,7.08,-5.06,-5,z-3,z,M.light,false);
+person(-0.6,-9,-84,0.3); person(1.8,-9,-90,-0.5); person(-3.0,-9,-77,1.6); person(2.4,-9,-71,-2.2); person(-1.0,-9,-95,0.2);
+const tile = screen(36,.72,64,drawTile,{frame:false});
+tile.g.position.set(9.97,-7.3,-82); tile.g.rotation.y=-Math.PI/2;
+const pdisp = screen(3.4,1.1,400,drawPlatform);
+pdisp.g.position.set(0,-6.0,-74);
+for(const x of [-1.5,1.5]) box(x-.03,x+.03,-5.45,-5,-74.05,-73.95,M.ink,false);
+
+// train
+const train = new THREE.Group(); scene.add(train);
+for(const k of [0,1]){
+  const z0=-k*19, z1=z0-18.4;
+  box(4.6,7.4,-10.0,-6.6,z1,z0,M.clay,true,train);
+  box(4.58,4.6,-8.2,-7.3,z1+1,z0-1,M.ink,false,train);
+  for(let d=0;d<3;d++){ const zc=z0-3.2-d*6; box(4.57,4.6,-9.7,-7.4,zc-.7,zc+.7,M.clay3,false,train); }
+}
+train.position.z = -200;
+
+/* ---------- camera path ---------- */
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const KEY = [
+  {p:V(0,1.7,17),     t:V(2.2,1.4,-3)},
+  {p:V(0.5,1.7,2.4),  t:V(3.2,1.45,-2.3), dwell:true},
+  {p:V(0,1.65,-4.6),  t:V(0,-1.5,-16)},
+  {p:V(0,-0.7,-10),   t:V(0,-3,-21)},
+  {p:V(0,-3.4,-17.5), t:V(0,-3.0,-30)},
+  {p:V(0,-3.4,-27.6), t:V(0,-1.95,-34), dwell:true},
+  {p:V(-3.4,-3.4,-36),t:V(-0.4,-3.4,-46)},
+  {p:V(0,-3.4,-44.6), t:V(0,-3.5,-55)},
+  {p:V(0.75,-3.4,-49.4), t:V(-1.94,-3.55,-51.4), dwell:true},
+  {p:V(0,-3.4,-56.6), t:V(0,-7,-66)},
+  {p:V(0,-5.5,-61),   t:V(0,-7.1,-70)},
+  {p:V(0,-7.4,-66.2), t:V(0,-6.3,-74)},
+  {p:V(0,-7.4,-69.6), t:V(0,-6.0,-74), dwell:true},
+  {p:V(1.7,-7.4,-79), t:V(6.4,-8.0,-96)},
+];
+const posC = new THREE.CatmullRomCurve3(KEY.map(k=>k.p),false,'centripetal');
+const tgtC = new THREE.CatmullRomCurve3(KEY.map(k=>k.t),false,'catmullrom',0.4);
+const TOTAL = posC.getLength();
+const LEN = posC.getLengths(2000);
+const uAt = i => LEN[Math.round(i/(KEY.length-1)*2000)]/TOTAL;
+const DWELL = KEY.map((k,i)=>k.dwell?uAt(i):null).filter(v=>v!==null);
+const CHAPTER = [0, uAt(4), uAt(7), uAt(11)];
+const SPEED = 2.3, DWELL_S = 5;
+
+let s = 0, playing = true, dwellLeft = 0, trainT = 0;
+let yawOff = 0, pitchOff = 0, dragging = false, lastX = 0, lastY = 0, idle = 0;
+
+const prog = document.getElementById('prog');
+const chBtns = [...document.querySelectorAll('.ch')];
+const playBtn = document.getElementById('play'), ico = document.getElementById('ico');
+const ICON_PAUSE = '<rect x="3" y="2" width="3.5" height="12" fill="#161616"/><rect x="9.5" y="2" width="3.5" height="12" fill="#161616"/>';
+const ICON_PLAY = '<path d="M4 2 L14 8 L4 14 Z" fill="#161616"/>';
+function setPlaying(v){ playing=v; ico.innerHTML = v?ICON_PAUSE:ICON_PLAY; playBtn.setAttribute('aria-label', v?'Pause':'Play'); }
+playBtn.onclick = () => { if(s>=1){ s=0; trainT=0; } setPlaying(!playing); };
+chBtns.forEach((b,i)=>b.onclick=()=>{ s=CHAPTER[i]; dwellLeft=0; yawOff=pitchOff=0; setPlaying(true); });
+addEventListener('keydown',e=>{ if(e.code==='Space' && e.target===document.body){ e.preventDefault(); playBtn.click(); } });
+
+canvas.addEventListener('pointerdown',e=>{ dragging=true; lastX=e.clientX; lastY=e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
+canvas.addEventListener('pointermove',e=>{ if(!dragging) return; yawOff -= (e.clientX-lastX)*0.0045; pitchOff -= (e.clientY-lastY)*0.0035;
+  pitchOff = Math.max(-1.0,Math.min(1.0,pitchOff)); lastX=e.clientX; lastY=e.clientY; idle=0; });
+const endDrag=()=>{ dragging=false; canvas.classList.remove('drag'); };
+canvas.addEventListener('pointerup',endDrag); canvas.addEventListener('pointercancel',endDrag);
+canvas.addEventListener('wheel',e=>{ e.preventDefault(); s=Math.max(0,Math.min(1,s+e.deltaY*0.00025)); dwellLeft=0; },{passive:false});
+
+const rstate=document.getElementById('rstate');
+function setPaused(v){ PAUSED=v; rstate.textContent = v?`Reporting paused since ${v}`:'Reporting open'; rstate.classList.toggle('p',!!v);
+  totem.redraw(); board.redraw(); psign.redraw(); pdisp.redraw(); }
+window.__dw = DWELL; window.__goto = u => { s=u; dwellLeft=0; setPlaying(false); };
+
+function resize(){
+  const w=innerWidth, h=innerHeight; renderer.setSize(w,h,false); camera.aspect=w/h;
+  camera.fov = w/h < 1 ? 72 : 58; camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize); resize();
+
+const clockEl = document.getElementById('clock');
+const dir = new THREE.Vector3(), sph = new THREE.Spherical();
+let last = performance.now(), slowAcc = 0, boardAcc = 0;
+
+function frame(now){
+  const dt = Math.min(.05,(now-last)/1000); last = now;
+  if(playing){
+    if(dwellLeft>0) dwellLeft-=dt;
+    else{
+      const prev=s; s=Math.min(1,s+SPEED*dt/TOTAL);
+      for(const d of DWELL) if(prev<d && s>=d){ s=d; dwellLeft=DWELL_S; break; }
+      if(s>=1 && trainT>9) setPlaying(false);
+    }
+  }
+  // the twist: two seconds into the passage stop, the owner pauses reporting
+  const want = (s>=DWELL[2] && !(s===DWELL[2] && dwellLeft>DWELL_S-2)) && s<=1;
+  if(want && !PAUSED) setPaused(clockStr());
+  else if(!want && PAUSED) setPaused(null);
+  // train arrives once you reach the platform end
+  if(s>0.93){ trainT+=dt; } else trainT=0;
+  const k = Math.min(1,trainT/8), ease = 1-Math.pow(1-k,3);
+  train.position.z = -190 + ease*(190-75);
+
+  const t = posC.getUtoTmapping(s);
+  const pos = posC.getPoint(t), tgt = tgtC.getPoint(t);
+  camera.position.copy(pos);
+  dir.subVectors(tgt,pos); sph.setFromVector3(dir);
+  if(!dragging){ idle+=dt; if(idle>1.6){ yawOff*=0.95; pitchOff*=0.95; } }
+  sph.theta += yawOff; sph.phi = Math.max(0.2,Math.min(Math.PI-0.2,sph.phi - pitchOff));
+  dir.setFromSpherical(sph); camera.lookAt(pos.clone().add(dir));
+
+  // flicker in the passage
+  const on = Math.sin(now*0.013)+Math.sin(now*0.0071) > -0.6 || Math.random()>0.6;
+  const lit = on && !PAUSED;
+  flick.material.color.set(lit?0xfffdf6:0x8a857b); flickLight.intensity = lit?6:0.4;
+
+  boardAcc+=dt; if(boardAcc>1/12){ tick+=boardAcc; boardAcc=0; board.redraw(); }
+  slowAcc+=dt; if(slowAcc>1){ slowAcc=0; totem.redraw(); pdisp.redraw(); clockEl.textContent=`Fri 16 Nov 2035 · ${clockStr()}`; }
+
+  prog.style.width = (s*100)+'%';
+  let ci=0; CHAPTER.forEach((u,i)=>{ if(s>=u-1e-4) ci=i; });
+  chBtns.forEach((b,i)=>b.classList.toggle('on',i===ci));
+
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
